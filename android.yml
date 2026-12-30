@@ -1,0 +1,59 @@
+name: Build Android apps (Galaxy Trade + Galaxy Key Maker)
+
+on:
+  workflow_dispatch: {}          # press "Run workflow" on the Actions tab
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@v5          # Chaquopy uses this Python only to download the Android wheels at build time
+        with:
+          python-version: "3.11"
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Restore signing key (if you added the secrets - see README_ANDROID.md)
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > keystore/galaxy.jks
+            echo "SIGNED=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_B64 secret: building DEBUG-signed apps. Machine IDs shown by those apps will change if you ever build with a different key. Add the secret for production."
+            echo "SIGNED=0" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build
+        env:
+          GALAXY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          GALAXY_KEY_ALIAS: galaxy
+        run: |
+          if [ "$SIGNED" = "1" ]; then
+            gradle --no-daemon :app:assembleTradeRelease :app:assembleVendorRelease
+          else
+            gradle --no-daemon :app:assembleTradeDebug :app:assembleVendorDebug
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GalaxyTrade-apk
+          path: app/build/outputs/apk/trade/**/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GalaxyKeyMaker-apk-PRIVATE
+          path: app/build/outputs/apk/vendor/**/*.apk
